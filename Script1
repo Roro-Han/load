@@ -1,0 +1,251 @@
+local M_Data = {}
+M_Data.CUSTOM_WORDS = {
+    "가슭","시멘테이션","사껨","마이크로어그레션","나쎌","사이버레이션","기릇","마이크로네이션",
+    "가실벹","기후플레이션","다이어뎀","사그그릇","레귤레이션","사겍","놈삐썹","트랜스포지션",
+    "사뿐사뿐","다댐이짖","다큐픽션","듭석","늣늣하다","늣하르방","눈자긱","겹쟤","늣겁다",
+    "석듁화","뎬무","시클로바르비탈칼슘","널쩍","꾼둑","슨몽","짱짱","짱짱짱짱","표랑객",
+    "벅벅","킨기아눔","족발값","쁘라삐룬","띔목","스텐션","곰븨님븨","새룹","방셕","단우벰",
+    "상껏","쩍쩍","쩍하면","겅궤","새끼발틉","인터랙션","비슷비슷","기껏","가싯물그릇",
+    "늠쩍","시츄에이션","긿다","즈쯤","발랄패션","엇저믓","사뿟사뿟",
+}
+M_Data.specialWords = {
+    "륨","늄","듐","튬","슘","귬","윰","긋","뜯","쁨","끔","쯤","쿰","뮴","펌","폼","푼",
+    "빔","밈","짐","릭","픽","닉","킥","벡","택","렉","큭","쿡","툭","잼","젬","짬","렁",
+    "룽","융","꾹","즉","쾅","퓸","븀","톤","쨤","윕","녘","쨔","긶","돓","듸","슭",
+    "껨","쎌","릇","벹","뎀","겍","썹","짖","션","븨","룹","셕","벰","껏","궤","틉","쩍","긿","믓",
+    "둥"
+}
+
+local M_Utils = {}
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+
+function M_Utils.splitUtf8Chars(str)
+    local chars = {}
+    for _, cp in utf8.codes(str) do
+        table.insert(chars, utf8.char(cp))
+    end
+    return chars
+end
+
+function M_Utils.findDescendantTextBox(root, nameContains)
+    for _, inst in ipairs(root:GetDescendants()) do
+        if inst:IsA("TextBox") then
+            if not nameContains or string.find(string.lower(inst.Name), nameContains, 1, true) then
+                return inst
+            end
+        end
+    end
+    return nil
+end
+
+function M_Utils.findChatBox(customPath)
+    if customPath then
+        local current = player:WaitForChild("PlayerGui")
+        for _, name in ipairs(customPath) do
+            current = current:FindFirstChild(name)
+            if not current then break end
+        end
+        if current and current:IsA("TextBox") then return current end
+    end
+
+    local playerGui = player:WaitForChild("PlayerGui")
+    local typeFrame = playerGui:FindFirstChild("TypeFrame", true)
+    if typeFrame then
+        local tb = typeFrame:FindFirstChild("TextBox")
+        if tb and tb:IsA("TextBox") then return tb end
+        local tb2 = M_Utils.findDescendantTextBox(typeFrame)
+        if tb2 then return tb2 end
+    end
+
+    local box1 = M_Utils.findDescendantTextBox(playerGui, "chatbar")
+    if box1 then return box1 end
+
+    local chatGui = playerGui:FindFirstChild("Chat")
+    if chatGui then
+        local box2 = M_Utils.findDescendantTextBox(chatGui)
+        if box2 then return box2 end
+    end
+
+    local ok, box3 = pcall(function()
+        local CoreGui = game:GetService("CoreGui")
+        local b = M_Utils.findDescendantTextBox(CoreGui, "chatbar")
+        if not b then
+            local chatFolder = CoreGui:FindFirstChild("Chat", true)
+            if chatFolder then b = M_Utils.findDescendantTextBox(chatFolder) end
+        end
+        return b
+    end)
+    if ok and box3 then return box3 end
+    return nil
+end
+
+function M_Utils.getDueumVariant(reqChar)
+    if not reqChar or reqChar == "" then return nil end
+    local firstChar
+    for _, cp in utf8.codes(reqChar) do
+        firstChar = utf8.char(cp)
+        break
+    end
+    if not firstChar then return nil end
+    local code = utf8.codepoint(firstChar)
+    if code < 0xAC00 or code > 0xD7A3 then return nil end
+
+    local offset = code - 0xAC00
+    local jong = offset % 28
+    local jung = math.floor(offset / 28) % 21
+    local cho = math.floor(offset / 28 / 21)
+
+    local newCho
+    if cho == 5 then
+        newCho = ({[2]=true,[6]=true,[7]=true,[12]=true,[17]=true,[20]=true})[jung] and 11 or 2
+    elseif cho == 2 and ({[2]=true,[6]=true,[7]=true,[12]=true,[17]=true,[20]=true})[jung] then
+        newCho = 11
+    end
+
+    if not newCho then return nil end
+    return utf8.char(0xAC00 + (newCho * 21 + jung) * 28 + jong)
+end
+
+function M_Utils.isSpecialWord(w, specialList)
+    for _, sw in ipairs(specialList) do
+        if string.sub(w, -#sw) == sw then
+            return true
+        end
+    end
+    return false
+end
+
+local M_Game = {}
+
+function M_Game.isMyTurn()
+    local gameGui = player.PlayerGui:FindFirstChild("GameGui")
+    if not gameGui then return false end
+    local lbl = gameGui:FindFirstChild("TimeLeftLabel")
+    if not lbl or not (lbl:IsA("TextLabel") or lbl:IsA("TextButton") or lbl:IsA("TextBox")) then return false end
+    local name = lbl.Text:match("^(.-)의 차례")
+    if not name then return false end
+    return name == player.Name or name == player.DisplayName
+end
+
+function M_Game.getSpectatorTipLabel()
+    local gameGui = player.PlayerGui:FindFirstChild("GameGui")
+    if not gameGui then return nil end
+    local triesFrame = gameGui:FindFirstChild("TriesFrame")
+    if not triesFrame then return nil end
+    local tipLabel = triesFrame:FindFirstChild("SpectatorTipLabel")
+    if tipLabel and (tipLabel:IsA("TextLabel") or tipLabel:IsA("TextButton") or tipLabel:IsA("TextBox")) then
+        return tipLabel
+    end
+    return nil
+end
+
+function M_Game.getRequiredChar(warningRules, normalizeFunc, getWarningRuleFunc)
+    local tipLabel = M_Game.getSpectatorTipLabel()
+    if not tipLabel then return nil end
+    local text = tipLabel.Text
+    if type(text) ~= "string" then return nil end
+    if getWarningRuleFunc(text, warningRules, normalizeFunc) then return nil end
+    local raw = text:match("'(.-)'")
+    if not raw then return nil end
+    raw = raw:gsub("^%s+", ""):gsub("%s+$", "")
+    if raw == "" then return nil end
+    return raw
+end
+
+function M_Game.normalizeText(text)
+    text = tostring(text or "")
+    text = text:gsub("%s+", "")
+    text = text:gsub("[%[%]%(%){}<>]", "")
+    return text
+end
+
+function M_Game.getWarningRuleFromText(text, warningRules, normalizeFunc)
+    local n = normalizeFunc(text)
+    for _, rule in ipairs(warningRules) do
+        if string.find(n, normalizeFunc(rule.text), 1, true) then
+            return rule
+        end
+    end
+    return nil
+end
+
+local M_Bot = {}
+M_Bot.activeTypingToken = nil
+
+function M_Bot.typeTextIntoBox(chatBox, text, delayTime, splitFunc)
+    local token = {}
+    M_Bot.activeTypingToken = token
+    task.spawn(function()
+        chatBox.Text = ""
+        for _, ch in ipairs(splitFunc(text)) do
+            if M_Bot.activeTypingToken ~= token then return end
+            chatBox.Text = chatBox.Text .. ch
+            if delayTime > 0 then
+                task.wait(delayTime)
+            end
+        end
+    end)
+end
+
+function M_Bot.pickAutoWord(char, words, specialList, autoUsedWords, avoidSpecial, exactChar, targetEndingChar, getDueumFunc, isSpecialFunc)
+    local cleanChar
+    for _, cp in utf8.codes(char) do
+        cleanChar = utf8.char(cp)
+        break
+    end
+    if not cleanChar then return nil end
+
+    local variant = exactChar and nil or getDueumFunc(cleanChar)
+    local filterChar = targetEndingChar:gsub("%s+", "")
+    local isFilterActive = filterChar ~= "" and filterChar ~= "없음" and string.lower(filterChar) ~= "x"
+
+    local function findCandidates(useSuffixFilter)
+        local specialCandidates = {}
+        local normalCandidates = {}
+        for _, w in ipairs(words) do
+            local matches = string.sub(w, 1, #cleanChar) == cleanChar
+            if not matches and variant then
+                matches = string.sub(w, 1, #variant) == variant
+            end
+            if matches and not autoUsedWords[w] then
+                if useSuffixFilter and isFilterActive and not string.find(w, filterChar .. "$") then
+                    continue
+                end
+                if isSpecialFunc(w, specialList) then
+                    if not avoidSpecial then table.insert(specialCandidates, w) end
+                else
+                    table.insert(normalCandidates, w)
+                end
+            end
+        end
+        return specialCandidates, normalCandidates
+    end
+
+    local specialCandidates, normalCandidates = findCandidates(isFilterActive)
+    if #specialCandidates == 0 and #normalCandidates == 0 and isFilterActive then
+        specialCandidates, normalCandidates = findCandidates(false)
+    end
+
+    table.sort(specialCandidates, function(a, b) return #a > #b end)
+    table.sort(normalCandidates, function(a, b) return #a > #b end)
+
+    if not avoidSpecial and #specialCandidates > 0 then
+        local chosen = specialCandidates[1]
+        autoUsedWords[chosen] = true
+        return chosen
+    end
+    if #normalCandidates > 0 then
+        local chosen = normalCandidates[1]
+        autoUsedWords[chosen] = true
+        return chosen
+    end
+    return nil
+end
+
+return {
+    Data = M_Data,
+    Utils = M_Utils,
+    Game = M_Game,
+    Bot = M_Bot
+}
